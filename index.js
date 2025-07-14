@@ -49,6 +49,24 @@ async function run() {
       res.status(201).send(result);
     });
 
+    // Get all properties added by a specific agent using their email
+    app.get("/agent/properties", async (req, res) => {
+      const email = req.query.email;
+
+      if (!email) {
+        return res.status(400).send({
+          success: false,
+          message: "Agent email is required as a query parameter.",
+        });
+      }
+
+      const properties = await propertiesCollection
+        .find({ agentEmail: email })
+        .toArray();
+
+      res.send(properties);
+    });
+
     await client.db("admin").command({ ping: 1 });
     console.log(
       "Pinged your deployment. You successfully connected to MongoDB!"
