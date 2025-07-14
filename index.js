@@ -67,6 +67,12 @@ async function run() {
       res.send(properties);
     });
 
+    // Get all properties for admin access
+    app.get("/admin/properties", async (req, res) => {
+      const properties = await propertiesCollection.find().toArray();
+      res.send(properties);
+    });
+
     await client.db("admin").command({ ping: 1 });
     console.log(
       "Pinged your deployment. You successfully connected to MongoDB!"
