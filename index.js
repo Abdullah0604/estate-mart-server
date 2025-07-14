@@ -26,7 +26,9 @@ async function run() {
 
     const database = client.db("estate_mart");
     const usersCollection = database.collection("users");
+    const propertiesCollection = database.collection("properties");
 
+    // for saving user's data
     app.post("/users", async (req, res) => {
       const userInfo = req.body;
       const existingUser = await usersCollection.findOne({
@@ -37,6 +39,14 @@ async function run() {
       }
       const result = await usersCollection.insertOne(userInfo);
       res.send(result);
+    });
+
+    //🚩 Add New Property API:  This endpoint allows an agent to add a new property listing to the platform.
+    // Expected fields: title, description, image, location, price, propertyType,
+    app.post("/properties", async (req, res) => {
+      const propertyInfo = req.body;
+      const result = await propertiesCollection.insertOne(propertyInfo);
+      res.status(201).send(result);
     });
 
     await client.db("admin").command({ ping: 1 });
