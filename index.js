@@ -84,13 +84,31 @@ async function run() {
           message: "Invalid status. Must be 'verified' or 'rejected'.",
         });
       }
-
       const result = await propertiesCollection.updateOne(
         { _id: new ObjectId(id) },
         { $set: { status } }
       );
 
       res.send(result);
+    });
+
+    // Get only verified properties for public display
+    app.get("/properties/verified", async (req, res) => {
+      const verifiedProperties = await propertiesCollection
+        .find({ status: "verified" })
+        .toArray();
+
+      res.send(verifiedProperties);
+    });
+
+    // Get a single property by ID
+    app.get("/properties/:id", async (req, res) => {
+      const { id } = req.params;
+      const property = await propertiesCollection.findOne({
+        _id: new ObjectId(id),
+      });
+
+      res.send(property);
     });
 
     await client.db("admin").command({ ping: 1 });
