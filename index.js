@@ -1,4 +1,4 @@
-const { MongoClient, ServerApiVersion } = require("mongodb");
+const { MongoClient, ServerApiVersion, ObjectId } = require("mongodb");
 const express = require("express");
 const cors = require("cors");
 const app = express();
@@ -71,6 +71,26 @@ async function run() {
     app.get("/admin/properties", async (req, res) => {
       const properties = await propertiesCollection.find().toArray();
       res.send(properties);
+    });
+
+    // Update property status (verify or reject) by admin
+    app.patch("/admin/properties/:id", async (req, res) => {
+      const { id } = req.params;
+      const { status } = req.query;
+
+      if (!["verified", "rejected"].includes(status)) {
+        return res.status(400).send({
+          success: false,
+          message: "Invalid status. Must be 'verified' or 'rejected'.",
+        });
+      }
+
+      const result = await propertiesCollection.updateOne(
+        { _id: new ObjectId(id) },
+        { $set: { status } }
+      );
+
+      res.send(result);
     });
 
     await client.db("admin").command({ ping: 1 });
