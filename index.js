@@ -111,7 +111,7 @@ async function run() {
       res.send(property);
     });
 
-    // PUT /properties/:id
+    // update property by agent
     app.put("/properties/:id", async (req, res) => {
       const id = req.params.id;
       const updatedData = req.body;
@@ -119,6 +119,16 @@ async function run() {
         { _id: new ObjectId(id) },
         { $set: updatedData }
       );
+
+      res.send(result);
+    });
+
+    // delete property by agent
+    app.delete("/properties/:id", async (req, res) => {
+      const id = req.params.id;
+      const result = await propertiesCollection.deleteOne({
+        _id: new ObjectId(id),
+      });
 
       res.send(result);
     });
