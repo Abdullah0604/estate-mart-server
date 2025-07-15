@@ -115,7 +115,6 @@ async function run() {
     app.put("/properties/:id", async (req, res) => {
       const id = req.params.id;
       const updatedData = req.body;
-
       const result = await propertiesCollection.updateOne(
         { _id: new ObjectId(id) },
         { $set: updatedData }
