@@ -28,6 +28,7 @@ async function run() {
     const usersCollection = database.collection("users");
     const propertiesCollection = database.collection("properties");
     const reviewsCollection = database.collection("reviews");
+    const wishlistsCollection = database.collection("wishlists");
 
     // for saving user's data
     app.post("/users", async (req, res) => {
@@ -184,6 +185,27 @@ async function run() {
       const reviews = await reviewsCollection.find().toArray();
       res.send(reviews);
     });
+
+    // Save a property to user's wishlist
+    app.post("/wishlists", async (req, res) => {
+      const wishlist = req.body;
+      // Optional: prevent duplicate wishlists
+      const exists = await wishlistsCollection.findOne({
+        propertyId: wishlist.propertyId,
+        userEmail: wishlist.userEmail,
+      });
+
+      if (exists) {
+        return res.status(409).send({
+          success: false,
+          message: "Property already in wishlist",
+        });
+      }
+
+      const result = await wishlistsCollection.insertOne(wishlist);
+      res.send(result);
+    });
+
     await client.db("admin").command({ ping: 1 });
     console.log(
       "Pinged your deployment. You successfully connected to MongoDB!"
