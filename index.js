@@ -246,6 +246,76 @@ async function run() {
       res.send({ success: true, insertedId: result.insertedId });
     });
 
+    // Get all offered items for a specific user by email
+    app.get("/user/offers", async (req, res) => {
+      const email = req.query.email;
+      const offeredProperties = await offersCollection
+        .find({ buyerEmail: email })
+        .toArray();
+      console.log(offeredProperties);
+      res.send(offeredProperties);
+    });
+    // Get all offered items for a specific  admin by email
+    app.get("/agent/offers", async (req, res) => {
+      const email = req.query.email;
+      const offeredProperties = await offersCollection
+        .find({ agentEmail: email })
+        .toArray();
+      console.log(offeredProperties);
+      res.send(offeredProperties);
+    });
+
+    // Agent updates an offer status (accepts or rejects)
+    app.patch("/offers/:id", async (req, res) => {
+      try {
+        const offerId = req.params.id;
+        const status = req.query.status;
+        const { propertyId } = req.body; // client থেকে পাঠানো হবে
+        console.log(offerId, status, propertyId);
+        if (!["accepted", "rejected"].includes(status)) {
+          return res.status(400).send({
+            success: false,
+            message: "Invalid status. Must be 'accepted' or 'rejected'.",
+          });
+        }
+
+        // Step 1: Update the selected offer
+        const updateTarget = await offersCollection.updateOne(
+          { _id: new ObjectId(offerId) },
+          { $set: { status: status } }
+        );
+
+        let updateOthers = null;
+
+        // Step 2: If accepted, reject all other offers for the same property
+        if (status === "accepted") {
+          updateOthers = await offersCollection.updateMany(
+            {
+              propertyId: propertyId,
+              _id: { $ne: new ObjectId(offerId) },
+            },
+            { $set: { status: "rejected" } }
+          );
+        }
+
+        res.send({
+          success: true,
+          message:
+            status === "accepted"
+              ? "Offer accepted and others rejected."
+              : "Offer rejected successfully.",
+          updatedOffer: updateTarget,
+          rejectedOthers: updateOthers || null,
+        });
+      } catch (error) {
+        res.status(500).send({
+          success: false,
+          message: "Failed to update offer status",
+          error: error.message,
+        });
+      }
+    });
+
     await client.db("admin").command({ ping: 1 });
     console.log(
       "Pinged your deployment. You successfully connected to MongoDB!"
