@@ -153,6 +153,37 @@ async function run() {
       res.send(reviews);
     });
 
+    // Get all reviews written by a specific user via email
+    app.get("/user/reviews", async (req, res) => {
+      const email = req.query.email;
+      const userReviews = await reviewsCollection
+        .find({ userEmail: email })
+        .toArray();
+      res.send(userReviews);
+    });
+
+    // Delete a review by ID (user or admin both can delete)
+    app.delete("/reviews/:id", async (req, res) => {
+      const { id } = req.params;
+      const result = await reviewsCollection.deleteOne({
+        _id: new ObjectId(id),
+      });
+
+      if (result.deletedCount === 0) {
+        return res.status(404).send({
+          success: false,
+          message: "Review not found or already deleted",
+        });
+      }
+
+      res.send(result);
+    });
+
+    // Get all reviews written by all user's for managing admin
+    app.get("/all/reviews", async (req, res) => {
+      const reviews = await reviewsCollection.find().toArray();
+      res.send(reviews);
+    });
     await client.db("admin").command({ ping: 1 });
     console.log(
       "Pinged your deployment. You successfully connected to MongoDB!"
