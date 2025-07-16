@@ -29,6 +29,7 @@ async function run() {
     const propertiesCollection = database.collection("properties");
     const reviewsCollection = database.collection("reviews");
     const wishlistsCollection = database.collection("wishlists");
+    const offersCollection = database.collection("offers");
 
     // for saving user's data
     app.post("/users", async (req, res) => {
@@ -222,6 +223,27 @@ async function run() {
         _id: new ObjectId(wishlistId),
       });
       res.send(result);
+    });
+
+    // Save a new offer made by a user on a property
+    app.post("/offers", async (req, res) => {
+      const offer = req.body;
+
+      // Check if user already made an offer for this property
+      const exists = await offersCollection.findOne({
+        propertyId: offer.propertyId,
+        buyerEmail: offer.buyerEmail,
+      });
+
+      if (exists) {
+        return res.status(409).send({
+          success: false,
+          message: "You have already made an offer for this property.",
+        });
+      }
+
+      const result = await offersCollection.insertOne(offer);
+      res.send({ success: true, insertedId: result.insertedId });
     });
 
     await client.db("admin").command({ ping: 1 });
