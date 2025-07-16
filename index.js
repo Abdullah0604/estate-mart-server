@@ -27,6 +27,7 @@ async function run() {
     const database = client.db("estate_mart");
     const usersCollection = database.collection("users");
     const propertiesCollection = database.collection("properties");
+    const reviewsCollection = database.collection("reviews");
 
     // for saving user's data
     app.post("/users", async (req, res) => {
@@ -131,6 +132,25 @@ async function run() {
       });
 
       res.send(result);
+    });
+
+    // Save a new user review for a property
+    app.post("/reviews", async (req, res) => {
+      const review = req.body;
+      const result = await reviewsCollection.insertOne(review);
+      res.status(201).send(result);
+    });
+
+    // GET  all reviews for a specific property
+    app.get("/reviews/property/:id", async (req, res) => {
+      const propertyId = req.params.id;
+      console.log(propertyId);
+      const reviews = await reviewsCollection
+        .find({ propertyId: propertyId })
+        .toArray();
+
+      console.log(reviews);
+      res.send(reviews);
     });
 
     await client.db("admin").command({ ping: 1 });
