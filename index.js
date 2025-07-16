@@ -206,6 +206,24 @@ async function run() {
       res.send(result);
     });
 
+    // Get all wishlist items for a specific user by email
+    app.get("/wishlists", async (req, res) => {
+      const email = req.query.email;
+      const wishlists = await wishlistsCollection
+        .find({ userEmail: email })
+        .toArray();
+
+      res.send(wishlists);
+    });
+
+    app.delete("/wishlists/:wishlistId", async (req, res) => {
+      const wishlistId = req.params.wishlistId;
+      const result = await wishlistsCollection.deleteOne({
+        _id: new ObjectId(wishlistId),
+      });
+      res.send(result);
+    });
+
     await client.db("admin").command({ ping: 1 });
     console.log(
       "Pinged your deployment. You successfully connected to MongoDB!"
