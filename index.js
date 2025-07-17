@@ -1,12 +1,19 @@
 const { MongoClient, ServerApiVersion, ObjectId } = require("mongodb");
 const express = require("express");
 const cors = require("cors");
+const admin = require("firebase-admin");
 const app = express();
 const port = process.env.PORT || 5000;
 require("dotenv").config();
 
 app.use(cors());
 app.use(express.json());
+
+const serviceAccount = require("./estate-mart-firebase-adminsdk.json");
+
+admin.initializeApp({
+  credential: admin.credential.cert(serviceAccount),
+});
 
 const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}@cluster0.aq5ggi6.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0`;
 
@@ -311,6 +318,120 @@ async function run() {
         res.status(500).send({
           success: false,
           message: "Failed to update offer status",
+          error: error.message,
+        });
+      }
+    });
+    // get all users for
+    app.get("/users", async (req, res) => {
+      const users = await usersCollection.find().toArray();
+      res.send(users);
+    });
+
+    // updated user role by admin
+    app.patch("/users/:id/role", async (req, res) => {
+      try {
+        const userId = req.params.id;
+        const { role } = req.body;
+
+        // Validate role
+        const validRoles = ["admin", "agent", "user"];
+        if (!validRoles.includes(role)) {
+          return res.status(400).send({
+            success: false,
+            message: "Invalid role. Must be 'admin', 'agent', or 'user'.",
+          });
+        }
+
+        const result = await usersCollection.updateOne(
+          { _id: new ObjectId(userId) },
+          { $set: { role: role } }
+        );
+
+        if (result.modifiedCount === 0) {
+          return res.status(404).send({
+            success: false,
+            message: "User not found or role is already same",
+          });
+        }
+
+        res.send({
+          success: true,
+          message: `Role updated to '${role}' successfully.`,
+          result,
+        });
+      } catch (error) {
+        res.status(500).send({
+          success: false,
+          message: "Failed to update user role",
+          error: error.message,
+        });
+      }
+    });
+
+    // deleted user from database and also from firebase
+    app.delete("/users/:uid", async (req, res) => {
+      const uid = req.params.uid;
+
+      try {
+        // 1. Delete from Firebase
+        await admin.auth().deleteUser(uid);
+
+        // 2. Optionally, delete from your database using userEmail or UID
+        await usersCollection.deleteOne({ uid });
+
+        res.send({
+          success: true,
+          message: "User deleted from Firebase and DB.",
+        });
+      } catch (error) {
+        console.error("Error deleting user:", error);
+        res.status(500).send({
+          success: false,
+          message: "Failed to delete user",
+          error: error.message,
+        });
+      }
+    });
+    // make fraus an agent by admin
+    app.patch("/agent/:id/fraud", async (req, res) => {
+      try {
+        const userId = req.params.id;
+
+        // Step 1: Mark user as fraud
+        const updateUserResult = await usersCollection.updateOne(
+          { _id: new ObjectId(userId) },
+          { $set: { isFraud: true } }
+        );
+
+        // Step 2: Find user's email to delete their properties
+        const user = await usersCollection.findOne({
+          _id: new ObjectId(userId),
+        });
+        if (!user) {
+          return res.status(404).send({
+            success: false,
+            message: "User not found.",
+          });
+        }
+
+        const userEmail = user.email;
+
+        // Step 3: Delete all properties by this user
+        const deletePropertiesResult = await propertiesCollection.deleteMany({
+          agentEmail: userEmail,
+        });
+
+        res.send({
+          success: true,
+          message: "User marked as fraud and properties deleted.",
+          updatedUser: updateUserResult,
+          deletedProperties: deletePropertiesResult.deletedCount,
+        });
+      } catch (error) {
+        res.status(500).send({
+          success: false,
+          message: "Failed to mark user as fraud.",
           error: error.message,
         });
       }
