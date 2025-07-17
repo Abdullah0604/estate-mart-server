@@ -510,6 +510,40 @@ async function run() {
       }
     });
 
+    // agent can see his sold out all properties
+    app.get("/agent/sold-properties", async (req, res) => {
+      const agentEmail = req.query.email;
+
+      if (!agentEmail) {
+        return res.status(400).send({
+          success: false,
+          message: "Agent email is required.",
+        });
+      }
+
+      const soldOffers = await offersCollection
+        .find({ status: "bought", agentEmail })
+        .toArray();
+
+      res.send(soldOffers);
+    });
+
+    // access single user information for profile or other important work or checking
+    app.get("/user", async (req, res) => {
+      const userEmail = req.query.email;
+
+      if (!userEmail) {
+        return res.status(400).send({
+          success: false,
+          message: "Email is required",
+        });
+      }
+
+      const user = await usersCollection.findOne({ email: userEmail });
+
+      res.send(user);
+    });
+
     await client.db("admin").command({ ping: 1 });
     console.log(
       "Pinged your deployment. You successfully connected to MongoDB!"
