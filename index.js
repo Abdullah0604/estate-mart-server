@@ -5,6 +5,7 @@ const admin = require("firebase-admin");
 const app = express();
 const port = process.env.PORT || 5000;
 require("dotenv").config();
+const stripe = require("stripe")(process.env.PAYMENT_SECRET_KEY);
 
 app.use(cors());
 app.use(express.json());
@@ -433,6 +434,78 @@ async function run() {
           success: false,
           message: "Failed to mark user as fraud.",
           error: error.message,
+        });
+      }
+    });
+
+    // single offerd porperty
+    app.get("/offered-property/:id", async (req, res) => {
+      const { id } = req.params;
+
+      const offeredProperty = await offersCollection.findOne({
+        _id: new ObjectId(id),
+      });
+
+      if (!offeredProperty) {
+        return res.status(404).send({
+          success: false,
+          message: "Offered property not found.",
+        });
+      }
+
+      res.send(offeredProperty);
+    });
+
+    // create stripe payment intent
+    app.post("/create-payment-intent", async (req, res) => {
+      const { amountInCents, offeredPropertyId } = req.body;
+
+      try {
+        const paymentIntent = await stripe.paymentIntents.create({
+          amount: amountInCents, // convert to cents
+          currency: "usd",
+          payment_method_types: ["card"],
+        });
+
+        res.send({
+          clientSecret: paymentIntent.client_secret,
+        });
+      } catch (err) {
+        res.status(500).send({ error: err.message });
+      }
+    });
+
+    // update offerd property status to bought
+    app.patch("/offered-property/:id/buy", async (req, res) => {
+      const propertyId = req.params.id;
+      const { transactionId } = req.body;
+
+      if (!transactionId) {
+        return res.status(400).send({
+          success: false,
+          message: "Transaction ID is required.",
+        });
+      }
+
+      const result = await offersCollection.updateOne(
+        { _id: new ObjectId(propertyId) },
+        {
+          $set: {
+            status: "bought",
+            transactionId: transactionId,
+          },
+        }
+      );
+
+      if (result.modifiedCount > 0) {
+        res.send({
+          success: true,
+          message: "Property status updated to 'bought' with transaction ID.",
+        });
+      } else {
+        res.send({
+          success: false,
+          message: "No property updated. Invalid ID or already bought.",
         });
       }
     });
