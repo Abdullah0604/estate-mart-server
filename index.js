@@ -544,6 +544,39 @@ async function run() {
       res.send(user);
     });
 
+    // this api is for latest review section in home page
+    app.get("/latest-review", async (req, res) => {
+      const result = await reviewsCollection
+        .find() // only verified properties
+        .sort({ reviewTime: -1 }) // latest first (optional)
+        .limit(6)
+        .toArray();
+
+      res.send(result);
+    });
+
+    // advertise veridied properties by admin
+    app.patch("/admin/advertise-property/:id", async (req, res) => {
+      const { id } = req.params;
+      const { status } = req.query;
+
+      const result = await propertiesCollection.updateOne(
+        { _id: new ObjectId(id) },
+        { $set: { isAdvertised: true } }
+      );
+      res.send(result);
+    });
+    // this api is for advertisement section in home page
+    app.get("/advertisement", async (req, res) => {
+      const result = await propertiesCollection
+        .find({ status: "verified", isAdvertised: true }) // only verified properties
+        .sort({ createdAt: -1 }) // latest first (optional)
+        .limit(8)
+        .toArray();
+
+      res.send(result);
+    });
+
     await client.db("admin").command({ ping: 1 });
     console.log(
       "Pinged your deployment. You successfully connected to MongoDB!"
