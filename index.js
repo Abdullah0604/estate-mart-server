@@ -10,7 +10,10 @@ const stripe = require("stripe")(process.env.PAYMENT_SECRET_KEY);
 app.use(cors());
 app.use(express.json());
 
-const serviceAccount = require("./estate-mart-firebase-adminsdk.json");
+const decoded = Buffer.from(process.env.FB_SERVICE_KEY, "base64").toString(
+  "utf8"
+);
+const serviceAccount = JSON.parse(decoded);
 
 admin.initializeApp({
   credential: admin.credential.cert(serviceAccount),
@@ -30,7 +33,7 @@ const client = new MongoClient(uri, {
 async function run() {
   try {
     // Connect the client to the server	(optional starting in v4.7)
-    await client.connect();
+    // await client.connect();
 
     const database = client.db("estate_mart");
     const usersCollection = database.collection("users");
@@ -38,6 +41,69 @@ async function run() {
     const reviewsCollection = database.collection("reviews");
     const wishlistsCollection = database.collection("wishlists");
     const offersCollection = database.collection("offers");
+
+    const verifyFBToken = async (req, res, next) => {
+      const authHeaders = req.headers.authorization;
+      console.log("headers from middleware", authHeaders);
+      if (!authHeaders || !authHeaders.startsWith("Bearer "))
+        return res.status(401).send({ message: "unauthorized" });
+
+      const token = authHeaders.split(" ")[1];
+      if (!token) return res.status(401).send({ message: "unauthorized" });
+
+      // varify token
+      try {
+        const decoded = await admin.auth().verifyIdToken(token);
+        req.decoded = decoded; // contains email, uid, etc.
+        next();
+      } catch (error) {
+        return res.status(403).json({ error: "Invalid or expired token" });
+      }
+      console.log(token);
+    };
+
+    const verifyEmail = async (req, res, next) => {
+      if (req.decoded.email !== req.query.email) {
+        return res.status(403).send("Forbidden");
+      }
+      next();
+    };
+
+    const verifyUser = async (req, res, next) => {
+      const query = req.query.email;
+      const user = await usersCollection.findOne({ email: query });
+      if (!user || user.role !== "user") {
+        return res.status(403).send("Forbidden");
+      }
+      next();
+    };
+    const verifyAgent = async (req, res, next) => {
+      const query = req.query.email;
+      const user = await usersCollection.findOne({ email: query });
+      if (!user || user.role !== "agent") {
+        return res.status(403).send("Forbidden");
+      }
+      next();
+    };
+    const verifyAdmin = async (req, res, next) => {
+      const query = req.query.email;
+      const user = await usersCollection.findOne({ email: query });
+      if (!user || user.role !== "admin") {
+        return res.status(403).send("Forbidden");
+      }
+      next();
+    };
+
+    const verifyUserOrAdmin = async (req, res, next) => {
+      const email = req.decoded.email;
+      const user = await usersCollection.findOne({ email });
+
+      if (!user || (user.role !== "user" && user.role !== "admin")) {
+        return res.status(403).send({ message: "Forbidden" });
+      }
+
+      next();
+    };
 
     // for saving user's data
     app.post("/users", async (req, res) => {
@@ -54,66 +120,95 @@ async function run() {
 
     //🚩 Add New Property API:  This endpoint allows an agent to add a new property listing to the platform.
     // Expected fields: title, description, image, location, price, propertyType,
-    app.post("/properties", async (req, res) => {
-      const propertyInfo = req.body;
-      const result = await propertiesCollection.insertOne(propertyInfo);
-      res.status(201).send(result);
-    });
+    app.post(
+      "/properties",
+      verifyFBToken,
+      verifyEmail,
+      verifyAgent,
+      async (req, res) => {
+        const propertyInfo = req.body;
+        const result = await propertiesCollection.insertOne(propertyInfo);
+        res.status(201).send(result);
+      }
+    );
 
     // Get all properties added by a specific agent using their email
-    app.get("/agent/properties", async (req, res) => {
-      const email = req.query.email;
+    app.get(
+      "/agent/properties",
+      verifyFBToken,
+      verifyEmail,
+      verifyAgent,
+      async (req, res) => {
+        const email = req.query.email;
 
-      if (!email) {
-        return res.status(400).send({
-          success: false,
-          message: "Agent email is required as a query parameter.",
-        });
+        if (!email) {
+          return res.status(400).send({
+            success: false,
+            message: "Agent email is required as a query parameter.",
+          });
+        }
+
+        const properties = await propertiesCollection
+          .find({ agentEmail: email })
+          .toArray();
+
+        res.send(properties);
       }
-
-      const properties = await propertiesCollection
-        .find({ agentEmail: email })
-        .toArray();
-
-      res.send(properties);
-    });
+    );
 
     // Get all properties for admin access
-    app.get("/admin/properties", async (req, res) => {
-      const properties = await propertiesCollection.find().toArray();
-      res.send(properties);
-    });
+    app.get(
+      "/admin/properties",
+      verifyFBToken,
+      verifyEmail,
+      verifyAdmin,
+      async (req, res) => {
+        const properties = await propertiesCollection.find().toArray();
+        res.send(properties);
+      }
+    );
 
     // Update property status (verify or reject) by admin
-    app.patch("/admin/properties/:id", async (req, res) => {
-      const { id } = req.params;
-      const { status } = req.query;
+    app.patch(
+      "/admin/properties/:id",
+      verifyFBToken,
+      verifyEmail,
+      verifyAdmin,
+      async (req, res) => {
+        const { id } = req.params;
+        const { status } = req.query;
 
-      if (!["verified", "rejected"].includes(status)) {
-        return res.status(400).send({
-          success: false,
-          message: "Invalid status. Must be 'verified' or 'rejected'.",
-        });
+        if (!["verified", "rejected"].includes(status)) {
+          return res.status(400).send({
+            success: false,
+            message: "Invalid status. Must be 'verified' or 'rejected'.",
+          });
+        }
+        const result = await propertiesCollection.updateOne(
+          { _id: new ObjectId(id) },
+          { $set: { status } }
+        );
+
+        res.send(result);
       }
-      const result = await propertiesCollection.updateOne(
-        { _id: new ObjectId(id) },
-        { $set: { status } }
-      );
-
-      res.send(result);
-    });
+    );
 
     // Get only verified properties for public display
-    app.get("/properties/verified", async (req, res) => {
-      const verifiedProperties = await propertiesCollection
-        .find({ status: "verified" })
-        .toArray();
+    app.get(
+      "/properties/verified",
+      verifyFBToken,
+      verifyEmail,
+      async (req, res) => {
+        const verifiedProperties = await propertiesCollection
+          .find({ status: "verified" })
+          .toArray();
 
-      res.send(verifiedProperties);
-    });
+        res.send(verifiedProperties);
+      }
+    );
 
     // Get a single property by ID
-    app.get("/properties/:id", async (req, res) => {
+    app.get("/properties/:id", verifyFBToken, verifyEmail, async (req, res) => {
       const { id } = req.params;
       const property = await propertiesCollection.findOne({
         _id: new ObjectId(id),
@@ -123,413 +218,539 @@ async function run() {
     });
 
     // update property by agent
-    app.put("/properties/:id", async (req, res) => {
-      const id = req.params.id;
-      const updatedData = req.body;
-      const result = await propertiesCollection.updateOne(
-        { _id: new ObjectId(id) },
-        { $set: updatedData }
-      );
+    app.put(
+      "/properties/:id",
+      verifyFBToken,
+      verifyEmail,
+      verifyAgent,
+      async (req, res) => {
+        const id = req.params.id;
+        const updatedData = req.body;
+        const result = await propertiesCollection.updateOne(
+          { _id: new ObjectId(id) },
+          { $set: updatedData }
+        );
 
-      res.send(result);
-    });
+        res.send(result);
+      }
+    );
 
     // delete property by agent
-    app.delete("/properties/:id", async (req, res) => {
-      const id = req.params.id;
-      const result = await propertiesCollection.deleteOne({
-        _id: new ObjectId(id),
-      });
+    app.delete(
+      "/properties/:id",
+      verifyFBToken,
+      verifyEmail,
+      verifyAgent,
+      async (req, res) => {
+        const id = req.params.id;
+        const result = await propertiesCollection.deleteOne({
+          _id: new ObjectId(id),
+        });
 
-      res.send(result);
-    });
+        res.send(result);
+      }
+    );
 
     // Save a new user review for a property
-    app.post("/reviews", async (req, res) => {
+    app.post("/reviews", verifyFBToken, verifyEmail, async (req, res) => {
       const review = req.body;
       const result = await reviewsCollection.insertOne(review);
       res.status(201).send(result);
     });
 
     // GET  all reviews for a specific property
-    app.get("/reviews/property/:id", async (req, res) => {
-      const propertyId = req.params.id;
-      console.log(propertyId);
-      const reviews = await reviewsCollection
-        .find({ propertyId: propertyId })
-        .toArray();
+    app.get(
+      "/reviews/property/:id",
+      verifyFBToken,
+      verifyEmail,
+      async (req, res) => {
+        const propertyId = req.params.id;
+        console.log(propertyId);
+        const reviews = await reviewsCollection
+          .find({ propertyId: propertyId })
+          .toArray();
 
-      console.log(reviews);
-      res.send(reviews);
-    });
+        console.log(reviews);
+        res.send(reviews);
+      }
+    );
 
     // Get all reviews written by a specific user via email
-    app.get("/user/reviews", async (req, res) => {
-      const email = req.query.email;
-      const userReviews = await reviewsCollection
-        .find({ userEmail: email })
-        .toArray();
-      res.send(userReviews);
-    });
+    app.get(
+      "/user/reviews",
+      verifyFBToken,
+      verifyEmail,
+      verifyUser,
+      async (req, res) => {
+        const email = req.query.email;
+        const userReviews = await reviewsCollection
+          .find({ userEmail: email })
+          .toArray();
+        res.send(userReviews);
+      }
+    );
 
     // Delete a review by ID (user or admin both can delete)
-    app.delete("/reviews/:id", async (req, res) => {
-      const { id } = req.params;
-      const result = await reviewsCollection.deleteOne({
-        _id: new ObjectId(id),
-      });
-
-      if (result.deletedCount === 0) {
-        return res.status(404).send({
-          success: false,
-          message: "Review not found or already deleted",
+    app.delete(
+      "/reviews/:id",
+      verifyFBToken,
+      verifyEmail,
+      verifyUserOrAdmin,
+      async (req, res) => {
+        const { id } = req.params;
+        const result = await reviewsCollection.deleteOne({
+          _id: new ObjectId(id),
         });
-      }
 
-      res.send(result);
-    });
+        if (result.deletedCount === 0) {
+          return res.status(404).send({
+            success: false,
+            message: "Review not found or already deleted",
+          });
+        }
+
+        res.send(result);
+      }
+    );
 
     // Get all reviews written by all user's for managing admin
-    app.get("/all/reviews", async (req, res) => {
-      const reviews = await reviewsCollection.find().toArray();
-      res.send(reviews);
-    });
+    app.get(
+      "/all/reviews",
+      verifyFBToken,
+      verifyEmail,
+      verifyAdmin,
+      async (req, res) => {
+        const reviews = await reviewsCollection.find().toArray();
+        res.send(reviews);
+      }
+    );
 
     // Save a property to user's wishlist
-    app.post("/wishlists", async (req, res) => {
-      const wishlist = req.body;
-      // Optional: prevent duplicate wishlists
-      const exists = await wishlistsCollection.findOne({
-        propertyId: wishlist.propertyId,
-        userEmail: wishlist.userEmail,
-      });
-
-      if (exists) {
-        return res.status(409).send({
-          success: false,
-          message: "Property already in wishlist",
+    app.post(
+      "/wishlists",
+      verifyFBToken,
+      verifyEmail,
+      verifyUser,
+      async (req, res) => {
+        const wishlist = req.body;
+        // Optional: prevent duplicate wishlists
+        const exists = await wishlistsCollection.findOne({
+          propertyId: wishlist.propertyId,
+          userEmail: wishlist.userEmail,
         });
-      }
 
-      const result = await wishlistsCollection.insertOne(wishlist);
-      res.send(result);
-    });
+        if (exists) {
+          return res.status(409).send({
+            success: false,
+            message: "Property already in wishlist",
+          });
+        }
+
+        const result = await wishlistsCollection.insertOne(wishlist);
+        res.send(result);
+      }
+    );
 
     // Get all wishlist items for a specific user by email
-    app.get("/wishlists", async (req, res) => {
-      const email = req.query.email;
-      const wishlists = await wishlistsCollection
-        .find({ userEmail: email })
-        .toArray();
+    app.get(
+      "/wishlists",
+      verifyFBToken,
+      verifyEmail,
+      verifyUser,
+      async (req, res) => {
+        const email = req.query.email;
+        const wishlists = await wishlistsCollection
+          .find({ userEmail: email })
+          .toArray();
 
-      res.send(wishlists);
-    });
+        res.send(wishlists);
+      }
+    );
 
-    app.delete("/wishlists/:wishlistId", async (req, res) => {
-      const wishlistId = req.params.wishlistId;
-      const result = await wishlistsCollection.deleteOne({
-        _id: new ObjectId(wishlistId),
-      });
-      res.send(result);
-    });
+    // only user can delete property from wishlist
+    app.delete(
+      "/wishlists/:wishlistId",
+      verifyFBToken,
+      verifyEmail,
+      verifyUser,
+      async (req, res) => {
+        const wishlistId = req.params.wishlistId;
+        const result = await wishlistsCollection.deleteOne({
+          _id: new ObjectId(wishlistId),
+        });
+        res.send(result);
+      }
+    );
 
     // Save a new offer made by a user on a property
-    app.post("/offers", async (req, res) => {
-      const offer = req.body;
+    app.post(
+      "/offers",
+      verifyFBToken,
+      verifyEmail,
+      verifyUser,
+      async (req, res) => {
+        const offer = req.body;
 
-      // Check if user already made an offer for this property
-      const exists = await offersCollection.findOne({
-        propertyId: offer.propertyId,
-        buyerEmail: offer.buyerEmail,
-      });
-
-      if (exists) {
-        return res.status(409).send({
-          success: false,
-          message: "You have already made an offer for this property.",
+        // Check if user already made an offer for this property
+        const exists = await offersCollection.findOne({
+          propertyId: offer.propertyId,
+          buyerEmail: offer.buyerEmail,
         });
-      }
 
-      const result = await offersCollection.insertOne(offer);
-      res.send({ success: true, insertedId: result.insertedId });
-    });
+        if (exists) {
+          return res.status(409).send({
+            success: false,
+            message: "You have already made an offer for this property.",
+          });
+        }
+
+        const result = await offersCollection.insertOne(offer);
+        res.send({ success: true, insertedId: result.insertedId });
+      }
+    );
 
     // Get all offered items for a specific user by email
-    app.get("/user/offers", async (req, res) => {
-      const email = req.query.email;
-      const offeredProperties = await offersCollection
-        .find({ buyerEmail: email })
-        .toArray();
-      console.log(offeredProperties);
-      res.send(offeredProperties);
-    });
-    // Get all offered items for a specific  admin by email
-    app.get("/agent/offers", async (req, res) => {
-      const email = req.query.email;
-      const offeredProperties = await offersCollection
-        .find({ agentEmail: email })
-        .toArray();
-      console.log(offeredProperties);
-      res.send(offeredProperties);
-    });
+    app.get(
+      "/user/offers",
+      verifyFBToken,
+      verifyEmail,
+      verifyUser,
+      async (req, res) => {
+        const email = req.query.email;
+        const offeredProperties = await offersCollection
+          .find({ buyerEmail: email })
+          .toArray();
+        console.log(offeredProperties);
+        res.send(offeredProperties);
+      }
+    );
+    // Get all offered items for a specific  agent by email
+    app.get(
+      "/agent/offers",
+      verifyFBToken,
+      verifyEmail,
+      verifyAgent,
+      async (req, res) => {
+        const email = req.query.email;
+        const offeredProperties = await offersCollection
+          .find({ agentEmail: email })
+          .toArray();
+        console.log(offeredProperties);
+        res.send(offeredProperties);
+      }
+    );
 
     // Agent updates an offer status (accepts or rejects)
-    app.patch("/offers/:id", async (req, res) => {
-      try {
-        const offerId = req.params.id;
-        const status = req.query.status;
-        const { propertyId } = req.body; // client থেকে পাঠানো হবে
-        console.log(offerId, status, propertyId);
-        if (!["accepted", "rejected"].includes(status)) {
-          return res.status(400).send({
+    app.patch(
+      "/offers/:id",
+      verifyFBToken,
+      verifyEmail,
+      verifyAgent,
+      async (req, res) => {
+        try {
+          const offerId = req.params.id;
+          const status = req.query.status;
+          const { propertyId } = req.body; // client থেকে পাঠানো হবে
+          console.log(offerId, status, propertyId);
+          if (!["accepted", "rejected"].includes(status)) {
+            return res.status(400).send({
+              success: false,
+              message: "Invalid status. Must be 'accepted' or 'rejected'.",
+            });
+          }
+
+          // Step 1: Update the selected offer
+          const updateTarget = await offersCollection.updateOne(
+            { _id: new ObjectId(offerId) },
+            { $set: { status: status } }
+          );
+
+          let updateOthers = null;
+
+          // Step 2: If accepted, reject all other offers for the same property
+          if (status === "accepted") {
+            updateOthers = await offersCollection.updateMany(
+              {
+                propertyId: propertyId,
+                _id: { $ne: new ObjectId(offerId) },
+              },
+              { $set: { status: "rejected" } }
+            );
+          }
+
+          res.send({
+            success: true,
+            message:
+              status === "accepted"
+                ? "Offer accepted and others rejected."
+                : "Offer rejected successfully.",
+            updatedOffer: updateTarget,
+            rejectedOthers: updateOthers || null,
+          });
+        } catch (error) {
+          res.status(500).send({
             success: false,
-            message: "Invalid status. Must be 'accepted' or 'rejected'.",
+            message: "Failed to update offer status",
+            error: error.message,
           });
         }
-
-        // Step 1: Update the selected offer
-        const updateTarget = await offersCollection.updateOne(
-          { _id: new ObjectId(offerId) },
-          { $set: { status: status } }
-        );
-
-        let updateOthers = null;
-
-        // Step 2: If accepted, reject all other offers for the same property
-        if (status === "accepted") {
-          updateOthers = await offersCollection.updateMany(
-            {
-              propertyId: propertyId,
-              _id: { $ne: new ObjectId(offerId) },
-            },
-            { $set: { status: "rejected" } }
-          );
-        }
-
-        res.send({
-          success: true,
-          message:
-            status === "accepted"
-              ? "Offer accepted and others rejected."
-              : "Offer rejected successfully.",
-          updatedOffer: updateTarget,
-          rejectedOthers: updateOthers || null,
-        });
-      } catch (error) {
-        res.status(500).send({
-          success: false,
-          message: "Failed to update offer status",
-          error: error.message,
-        });
       }
-    });
-    // get all users for
-    app.get("/users", async (req, res) => {
-      const users = await usersCollection.find().toArray();
-      res.send(users);
-    });
+    );
+    // get all users for managing admin
+    app.get(
+      "/users",
+      verifyFBToken,
+      verifyEmail,
+      verifyAdmin,
+      async (req, res) => {
+        const users = await usersCollection.find().toArray();
+        res.send(users);
+      }
+    );
 
     // updated user role by admin
-    app.patch("/users/:id/role", async (req, res) => {
-      try {
-        const userId = req.params.id;
-        const { role } = req.body;
+    app.patch(
+      "/users/:id/role",
+      verifyFBToken,
+      verifyEmail,
+      verifyAdmin,
+      async (req, res) => {
+        try {
+          const userId = req.params.id;
+          const { role } = req.body;
 
-        // Validate role
-        const validRoles = ["admin", "agent", "user"];
-        if (!validRoles.includes(role)) {
-          return res.status(400).send({
+          // Validate role
+          const validRoles = ["admin", "agent", "user"];
+          if (!validRoles.includes(role)) {
+            return res.status(400).send({
+              success: false,
+              message: "Invalid role. Must be 'admin', 'agent', or 'user'.",
+            });
+          }
+
+          const result = await usersCollection.updateOne(
+            { _id: new ObjectId(userId) },
+            { $set: { role: role } }
+          );
+
+          if (result.modifiedCount === 0) {
+            return res.status(404).send({
+              success: false,
+              message: "User not found or role is already same",
+            });
+          }
+
+          res.send({
+            success: true,
+            message: `Role updated to '${role}' successfully.`,
+            result,
+          });
+        } catch (error) {
+          res.status(500).send({
             success: false,
-            message: "Invalid role. Must be 'admin', 'agent', or 'user'.",
+            message: "Failed to update user role",
+            error: error.message,
           });
         }
-
-        const result = await usersCollection.updateOne(
-          { _id: new ObjectId(userId) },
-          { $set: { role: role } }
-        );
-
-        if (result.modifiedCount === 0) {
-          return res.status(404).send({
-            success: false,
-            message: "User not found or role is already same",
-          });
-        }
-
-        res.send({
-          success: true,
-          message: `Role updated to '${role}' successfully.`,
-          result,
-        });
-      } catch (error) {
-        res.status(500).send({
-          success: false,
-          message: "Failed to update user role",
-          error: error.message,
-        });
       }
-    });
+    );
 
     // deleted user from database and also from firebase
-    app.delete("/users/:uid", async (req, res) => {
-      const uid = req.params.uid;
+    app.delete(
+      "/users/:uid",
+      verifyFBToken,
+      verifyEmail,
+      verifyAdmin,
+      async (req, res) => {
+        const uid = req.params.uid;
 
-      try {
-        // 1. Delete from Firebase
-        await admin.auth().deleteUser(uid);
+        try {
+          // 1. Delete from Firebase
+          await admin.auth().deleteUser(uid);
 
-        // 2. Optionally, delete from your database using userEmail or UID
-        await usersCollection.deleteOne({ uid });
+          // 2. Optionally, delete from your database using userEmail or UID
+          await usersCollection.deleteOne({ uid });
 
-        res.send({
-          success: true,
-          message: "User deleted from Firebase and DB.",
-        });
-      } catch (error) {
-        console.error("Error deleting user:", error);
-        res.status(500).send({
-          success: false,
-          message: "Failed to delete user",
-          error: error.message,
-        });
+          res.send({
+            success: true,
+            message: "User deleted from Firebase and DB.",
+          });
+        } catch (error) {
+          console.error("Error deleting user:", error);
+          res.status(500).send({
+            success: false,
+            message: "Failed to delete user",
+            error: error.message,
+          });
+        }
       }
-    });
-    // make fraus an agent by admin
-    app.patch("/agent/:id/fraud", async (req, res) => {
-      try {
-        const userId = req.params.id;
+    );
+    // make fraud an agent by admin
+    app.patch(
+      "/agent/:id/fraud",
+      verifyFBToken,
+      verifyEmail,
+      verifyAdmin,
+      async (req, res) => {
+        try {
+          const userId = req.params.id;
 
-        // Step 1: Mark user as fraud
-        const updateUserResult = await usersCollection.updateOne(
-          { _id: new ObjectId(userId) },
-          { $set: { isFraud: true } }
-        );
+          // Step 1: Mark user as fraud
+          const updateUserResult = await usersCollection.updateOne(
+            { _id: new ObjectId(userId) },
+            { $set: { isFraud: true } }
+          );
 
-        // Step 2: Find user's email to delete their properties
-        const user = await usersCollection.findOne({
-          _id: new ObjectId(userId),
+          // Step 2: Find user's email to delete their properties
+          const user = await usersCollection.findOne({
+            _id: new ObjectId(userId),
+          });
+          if (!user) {
+            return res.status(404).send({
+              success: false,
+              message: "User not found.",
+            });
+          }
+
+          const userEmail = user.email;
+
+          // Step 3: Delete all properties by this user
+          const deletePropertiesResult = await propertiesCollection.deleteMany({
+            agentEmail: userEmail,
+          });
+
+          res.send({
+            success: true,
+            message: "User marked as fraud and properties deleted.",
+            updatedUser: updateUserResult,
+            deletedProperties: deletePropertiesResult.deletedCount,
+          });
+        } catch (error) {
+          res.status(500).send({
+            success: false,
+            message: "Failed to mark user as fraud.",
+            error: error.message,
+          });
+        }
+      }
+    );
+
+    // single offerd porperty
+    app.get(
+      "/offered-property/:id",
+      verifyFBToken,
+      verifyEmail,
+      verifyUser,
+      async (req, res) => {
+        const { id } = req.params;
+
+        const offeredProperty = await offersCollection.findOne({
+          _id: new ObjectId(id),
         });
-        if (!user) {
+
+        if (!offeredProperty) {
           return res.status(404).send({
             success: false,
-            message: "User not found.",
+            message: "Offered property not found.",
           });
         }
 
-        const userEmail = user.email;
-
-        // Step 3: Delete all properties by this user
-        const deletePropertiesResult = await propertiesCollection.deleteMany({
-          agentEmail: userEmail,
-        });
-
-        res.send({
-          success: true,
-          message: "User marked as fraud and properties deleted.",
-          updatedUser: updateUserResult,
-          deletedProperties: deletePropertiesResult.deletedCount,
-        });
-      } catch (error) {
-        res.status(500).send({
-          success: false,
-          message: "Failed to mark user as fraud.",
-          error: error.message,
-        });
+        res.send(offeredProperty);
       }
-    });
-
-    // single offerd porperty
-    app.get("/offered-property/:id", async (req, res) => {
-      const { id } = req.params;
-
-      const offeredProperty = await offersCollection.findOne({
-        _id: new ObjectId(id),
-      });
-
-      if (!offeredProperty) {
-        return res.status(404).send({
-          success: false,
-          message: "Offered property not found.",
-        });
-      }
-
-      res.send(offeredProperty);
-    });
+    );
 
     // create stripe payment intent
-    app.post("/create-payment-intent", async (req, res) => {
-      const { amountInCents, offeredPropertyId } = req.body;
+    app.post(
+      "/create-payment-intent",
+      verifyFBToken,
+      verifyEmail,
+      verifyUser,
+      async (req, res) => {
+        const { amountInCents, offeredPropertyId } = req.body;
 
-      try {
-        const paymentIntent = await stripe.paymentIntents.create({
-          amount: amountInCents, // convert to cents
-          currency: "usd",
-          payment_method_types: ["card"],
-        });
+        try {
+          const paymentIntent = await stripe.paymentIntents.create({
+            amount: amountInCents, // convert to cents
+            currency: "usd",
+            payment_method_types: ["card"],
+          });
 
-        res.send({
-          clientSecret: paymentIntent.client_secret,
-        });
-      } catch (err) {
-        res.status(500).send({ error: err.message });
+          res.send({
+            clientSecret: paymentIntent.client_secret,
+          });
+        } catch (err) {
+          res.status(500).send({ error: err.message });
+        }
       }
-    });
+    );
 
     // update offerd property status to bought
-    app.patch("/offered-property/:id/buy", async (req, res) => {
-      const propertyId = req.params.id;
-      const { transactionId } = req.body;
+    app.patch(
+      "/offered-property/:id/buy",
+      verifyFBToken,
+      verifyEmail,
+      verifyUser,
+      async (req, res) => {
+        const propertyId = req.params.id;
+        const { transactionId } = req.body;
 
-      if (!transactionId) {
-        return res.status(400).send({
-          success: false,
-          message: "Transaction ID is required.",
-        });
-      }
-
-      const result = await offersCollection.updateOne(
-        { _id: new ObjectId(propertyId) },
-        {
-          $set: {
-            status: "bought",
-            transactionId: transactionId,
-          },
+        if (!transactionId) {
+          return res.status(400).send({
+            success: false,
+            message: "Transaction ID is required.",
+          });
         }
-      );
 
-      if (result.modifiedCount > 0) {
-        res.send({
-          success: true,
-          message: "Property status updated to 'bought' with transaction ID.",
-        });
-      } else {
-        res.send({
-          success: false,
-          message: "No property updated. Invalid ID or already bought.",
-        });
+        const result = await offersCollection.updateOne(
+          { _id: new ObjectId(propertyId) },
+          {
+            $set: {
+              status: "bought",
+              transactionId: transactionId,
+            },
+          }
+        );
+
+        if (result.modifiedCount > 0) {
+          res.send({
+            success: true,
+            message: "Property status updated to 'bought' with transaction ID.",
+          });
+        } else {
+          res.send({
+            success: false,
+            message: "No property updated. Invalid ID or already bought.",
+          });
+        }
       }
-    });
+    );
 
     // agent can see his sold out all properties
-    app.get("/agent/sold-properties", async (req, res) => {
-      const agentEmail = req.query.email;
+    app.get(
+      "/agent/sold-properties",
+      verifyFBToken,
+      verifyEmail,
+      verifyAgent,
+      async (req, res) => {
+        const agentEmail = req.query.email;
 
-      if (!agentEmail) {
-        return res.status(400).send({
-          success: false,
-          message: "Agent email is required.",
-        });
+        if (!agentEmail) {
+          return res.status(400).send({
+            success: false,
+            message: "Agent email is required.",
+          });
+        }
+
+        const soldOffers = await offersCollection
+          .find({ status: "bought", agentEmail })
+          .toArray();
+
+        res.send(soldOffers);
       }
-
-      const soldOffers = await offersCollection
-        .find({ status: "bought", agentEmail })
-        .toArray();
-
-      res.send(soldOffers);
-    });
+    );
 
     // access single user information for profile or other important work or checking
-    app.get("/user", async (req, res) => {
+    app.get("/user", verifyFBToken, verifyEmail, async (req, res) => {
       const userEmail = req.query.email;
 
       if (!userEmail) {
@@ -556,16 +777,22 @@ async function run() {
     });
 
     // advertise veridied properties by admin
-    app.patch("/admin/advertise-property/:id", async (req, res) => {
-      const { id } = req.params;
-      const { status } = req.query;
+    app.patch(
+      "/admin/advertise-property/:id",
+      verifyFBToken,
+      verifyEmail,
+      verifyAdmin,
+      async (req, res) => {
+        const { id } = req.params;
+        const { status } = req.query;
 
-      const result = await propertiesCollection.updateOne(
-        { _id: new ObjectId(id) },
-        { $set: { isAdvertised: true } }
-      );
-      res.send(result);
-    });
+        const result = await propertiesCollection.updateOne(
+          { _id: new ObjectId(id) },
+          { $set: { isAdvertised: true } }
+        );
+        res.send(result);
+      }
+    );
     // this api is for advertisement section in home page
     app.get("/advertisement", async (req, res) => {
       const result = await propertiesCollection
@@ -577,31 +804,37 @@ async function run() {
       res.send(result);
     });
 
-    app.get("/properties/verified/search-sort", async (req, res) => {
-      try {
-        const search = req.query.search || "";
-        const sort = req.query.sort || "asc"; // asc or desc
+    //only login person can see all properties and can sort or search
+    app.get(
+      "/properties/verified/search-sort",
+      verifyFBToken,
+      verifyEmail,
+      async (req, res) => {
+        try {
+          const search = req.query.search || "";
+          const sort = req.query.sort || "asc"; // asc or desc
 
-        const query = {
-          status: "verified",
-          location: { $regex: search, $options: "i" },
-        };
+          const query = {
+            status: "verified",
+            location: { $regex: search, $options: "i" },
+          };
 
-        const sortOption = sort === "desc" ? -1 : 1;
+          const sortOption = sort === "desc" ? -1 : 1;
 
-        const result = await propertiesCollection
-          .find(query)
-          .sort({ priceMin: sortOption })
-          .toArray();
+          const result = await propertiesCollection
+            .find(query)
+            .sort({ priceMin: sortOption })
+            .toArray();
 
-        res.send(result);
-      } catch (err) {
-        console.error("Error fetching verified properties:", err);
-        res.status(500).send({ message: "Internal Server Error" });
+          res.send(result);
+        } catch (err) {
+          console.error("Error fetching verified properties:", err);
+          res.status(500).send({ message: "Internal Server Error" });
+        }
       }
-    });
+    );
 
-    await client.db("admin").command({ ping: 1 });
+    // await client.db("admin").command({ ping: 1 });
     console.log(
       "Pinged your deployment. You successfully connected to MongoDB!"
     );
