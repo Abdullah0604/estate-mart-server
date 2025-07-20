@@ -577,6 +577,30 @@ async function run() {
       res.send(result);
     });
 
+    app.get("/properties/verified/search-sort", async (req, res) => {
+      try {
+        const search = req.query.search || "";
+        const sort = req.query.sort || "asc"; // asc or desc
+
+        const query = {
+          status: "verified",
+          location: { $regex: search, $options: "i" },
+        };
+
+        const sortOption = sort === "desc" ? -1 : 1;
+
+        const result = await propertiesCollection
+          .find(query)
+          .sort({ priceMin: sortOption })
+          .toArray();
+
+        res.send(result);
+      } catch (err) {
+        console.error("Error fetching verified properties:", err);
+        res.status(500).send({ message: "Internal Server Error" });
+      }
+    });
+
     await client.db("admin").command({ ping: 1 });
     console.log(
       "Pinged your deployment. You successfully connected to MongoDB!"
