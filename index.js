@@ -33,7 +33,7 @@ const client = new MongoClient(uri, {
 async function run() {
   try {
     // Connect the client to the server	(optional starting in v4.7)
-    // await client.connect();
+    await client.connect();
 
     const database = client.db("estate_mart");
     const usersCollection = database.collection("users");
@@ -765,6 +765,21 @@ async function run() {
       res.send(user);
     });
 
+    // access single user for checking social login, do this social user already exis or not, if not, then save the data in database
+    app.get("/user/social-login", async (req, res) => {
+      const userEmail = req.query.email;
+      console.log(userEmail);
+      if (!userEmail) {
+        return res.status(400).send({
+          success: false,
+          message: "Email is required",
+        });
+      }
+
+      const user = await usersCollection.findOne({ email: userEmail });
+      res.send(user);
+    });
+
     // this api is for latest review section in home page
     app.get("/latest-review", async (req, res) => {
       const result = await reviewsCollection
@@ -834,7 +849,7 @@ async function run() {
       }
     );
 
-    // await client.db("admin").command({ ping: 1 });
+    await client.db("admin").command({ ping: 1 });
     console.log(
       "Pinged your deployment. You successfully connected to MongoDB!"
     );
