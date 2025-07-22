@@ -33,7 +33,7 @@ const client = new MongoClient(uri, {
 async function run() {
   try {
     // Connect the client to the server	(optional starting in v4.7)
-    await client.connect();
+    // await client.connect();
 
     const database = client.db("estate_mart");
     const usersCollection = database.collection("users");
@@ -44,7 +44,7 @@ async function run() {
 
     const verifyFBToken = async (req, res, next) => {
       const authHeaders = req.headers.authorization;
-      console.log("headers from middleware", authHeaders);
+      // console.log("headers from middleware", authHeaders);
       if (!authHeaders || !authHeaders.startsWith("Bearer "))
         return res.status(401).send({ message: "unauthorized" });
 
@@ -59,7 +59,7 @@ async function run() {
       } catch (error) {
         return res.status(403).json({ error: "Invalid or expired token" });
       }
-      console.log(token);
+      // console.log(token);
     };
 
     const verifyEmail = async (req, res, next) => {
@@ -265,12 +265,12 @@ async function run() {
       verifyEmail,
       async (req, res) => {
         const propertyId = req.params.id;
-        console.log(propertyId);
+        // console.log(propertyId);
         const reviews = await reviewsCollection
           .find({ propertyId: propertyId })
           .toArray();
 
-        console.log(reviews);
+        // console.log(reviews);
         res.send(reviews);
       }
     );
@@ -420,7 +420,7 @@ async function run() {
         const offeredProperties = await offersCollection
           .find({ buyerEmail: email })
           .toArray();
-        console.log(offeredProperties);
+        // console.log(offeredProperties);
         res.send(offeredProperties);
       }
     );
@@ -435,7 +435,7 @@ async function run() {
         const offeredProperties = await offersCollection
           .find({ agentEmail: email })
           .toArray();
-        console.log(offeredProperties);
+        // console.log(offeredProperties);
         res.send(offeredProperties);
       }
     );
@@ -451,7 +451,7 @@ async function run() {
           const offerId = req.params.id;
           const status = req.query.status;
           const { propertyId } = req.body; // client থেকে পাঠানো হবে
-          console.log(offerId, status, propertyId);
+          // console.log(offerId, status, propertyId);
           if (!["accepted", "rejected"].includes(status)) {
             return res.status(400).send({
               success: false,
@@ -563,7 +563,7 @@ async function run() {
       verifyAdmin,
       async (req, res) => {
         const uid = req.params.uid;
-
+        // console.log(uid);
         try {
           // 1. Delete from Firebase
           await admin.auth().deleteUser(uid);
@@ -768,7 +768,7 @@ async function run() {
     // access single user for checking social login, do this social user already exis or not, if not, then save the data in database
     app.get("/user/social-login", async (req, res) => {
       const userEmail = req.query.email;
-      console.log(userEmail);
+      // console.log(userEmail);
       if (!userEmail) {
         return res.status(400).send({
           success: false,
@@ -849,7 +849,7 @@ async function run() {
       }
     );
 
-    await client.db("admin").command({ ping: 1 });
+    // await client.db("admin").command({ ping: 1 });
     console.log(
       "Pinged your deployment. You successfully connected to MongoDB!"
     );
